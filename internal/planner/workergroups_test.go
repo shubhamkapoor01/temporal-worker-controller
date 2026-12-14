@@ -101,6 +101,21 @@ func TestGetDeleteDeployments_Groups(t *testing.T) {
 		assert.Empty(t, getDeleteDeployments(state, status, sunsetSpec(t), true))
 	})
 
+	t.Run("retiring version waits until every group has no pods", func(t *testing.T) {
+		busy := groupDeployment("old", "activities", 0)
+		busy.Status.Replicas = 1
+		state := k8s.NewDeploymentState(groupDeployment("old", "", 0), busy)
+		v := deprecatedVersion("old", temporaliov1alpha1.VersionStatusDraining, true)
+		v.RetractedSince = drainedAt
+		status := &temporaliov1alpha1.WorkerDeploymentStatus{DeprecatedVersions: []*temporaliov1alpha1.DeprecatedWorkerDeploymentVersion{v}}
+		spec := sunsetSpec(t)
+		spec.RetractedVersions = []temporaliov1alpha1.RetractedVersion{{BuildID: "old"}}
+
+		assert.Empty(t, getDeleteDeployments(state, status, spec, true))
+		busy.Status.Replicas = 0
+		assert.Equal(t, []string{"wd-old-activities", "wd-old"}, names(getDeleteDeployments(state, status, spec, true)))
+	})
+
 	t.Run("named groups are deleted after the default group is already gone", func(t *testing.T) {
 		state := k8s.NewDeploymentState(groupDeployment("old", "activities", 0))
 		status := &temporaliov1alpha1.WorkerDeploymentStatus{DeprecatedVersions: []*temporaliov1alpha1.DeprecatedWorkerDeploymentVersion{
@@ -135,6 +150,17 @@ func TestGetScaleDeployments_DeprecatedGroups(t *testing.T) {
 
 		assert.Equal(t, map[string]uint32{"wd-old": 0, "wd-old-activities": 0},
 			scaleNames(getScaleDeployments(logr.Discard(), state, status(deprecatedVersion("old", temporaliov1alpha1.VersionStatusInactive, true)), sunsetSpec(t), nil)))
+	})
+
+	t.Run("retiring version scales every group to zero", func(t *testing.T) {
+		v := deprecatedVersion("old", temporaliov1alpha1.VersionStatusDraining, true)
+		v.RetractedSince = &metav1.Time{Time: time.Now().Add(-time.Hour)}
+		spec := sunsetSpec(t)
+		spec.RetractedVersions = []temporaliov1alpha1.RetractedVersion{{BuildID: "old"}}
+		state := k8s.NewDeploymentState(groupDeployment("old", "", 2), groupDeployment("old", "activities", 3))
+
+		assert.Equal(t, map[string]uint32{"wd-old": 0, "wd-old-activities": 0},
+			scaleNames(getScaleDeployments(logr.Discard(), state, status(v), spec, nil)))
 	})
 
 	t.Run("draining version scales every group at zero back up", func(t *testing.T) {

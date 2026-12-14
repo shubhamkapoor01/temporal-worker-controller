@@ -291,3 +291,46 @@ func TestExecutePlan_WRTWithoutGroups_KeepsAStatusEntryPerGroup(t *testing.T) {
 	require.Len(t, got.Status.Versions, 1)
 	assert.Equal(t, "workflows", got.Status.Versions[0].WorkerGroup)
 }
+
+func TestExecutePlan_RetractedVersion_KeepsEveryGroupWhileWorkflowsAreOpen(t *testing.T) {
+	connection := temporaliov1alpha1.ConnectionSpec{HostPort: "test:7233"}
+	twd := makeGroupedWD("my-worker", "default", "workflows", "activities")
+	twd.Spec.RetractedVersions = []temporaliov1alpha1.RetractedVersion{{
+		BuildID:      "old",
+		OpenWorkflow: temporaliov1alpha1.OpenWorkflowPolicy{Strategy: temporaliov1alpha1.OpenWorkflowMove},
+	}}
+	current := labelGroup(makeVersionedDeployment(twd, "current", 1, connection), "workflows")
+	workflows := labelGroup(makeVersionedDeployment(twd, "old", 1, connection), "workflows")
+	activities := labelGroup(makeVersionedDeployment(twd, "old", 1, connection), "activities")
+	old := baseVersion("old", nil, temporaliov1alpha1.VersionStatusDraining)
+	old.WorkerGroups = []temporaliov1alpha1.WorkerGroupStatus{
+		{Name: "activities", Deployment: k8s.NewObjectRef(activities)},
+		{Name: "workflows", Deployment: k8s.NewObjectRef(workflows)},
+	}
+	status := statusWithDeprecated("current", current, &temporaliov1alpha1.DeprecatedWorkerDeploymentVersion{
+		BaseWorkerDeploymentVersion: old,
+		RetractedSince:              &metav1.Time{Time: time.Now()},
+	})
+
+	for name, tc := range map[string]struct {
+		noneOpen bool
+		want     []string
+	}{
+		"open workflows": {want: nil},
+		"none left":      {noneOpen: true, want: []string{activities.Name, workflows.Name}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r, _ := newTestReconciler([]client.Object{twd, current, workflows, activities})
+			c := &retractClient{stubTemporalClient: newStubTemporalClientWithHandle(newPruneStubHandle(nil)), none: tc.noneOpen}
+			p := runPlanCycleWith(t, r, twd, connection, status, c)
+
+			var scaledDown []string
+			for ref, replicas := range p.ScaleDeployments {
+				if replicas == 0 {
+					scaledDown = append(scaledDown, ref.Name)
+				}
+			}
+			assert.ElementsMatch(t, tc.want, scaledDown)
+		})
+	}
+}

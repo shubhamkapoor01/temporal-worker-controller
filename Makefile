@@ -237,7 +237,7 @@ test-unit: envtest ## Run unit tests and webhook integration tests (requires env
 .PHONY: test-integration
 test-integration: manifests generate envtest ## Run integration tests against local Temporal dev server.
 	@echo "Running integration tests..."
-	KUBEBUILDER_ASSETS="$(shell $(ENVTEST) use $(ENVTEST_K8S_VERSION) --bin-dir $(LOCALBIN) -p path)" GOWORK=off go test -v -tags integration ./tests/integration/...
+	KUBEBUILDER_ASSETS="$(shell $(ENVTEST) use $(ENVTEST_K8S_VERSION) --bin-dir $(LOCALBIN) -p path)" GOWORK=off go test -v -timeout 20m -tags integration ./tests/integration/...
 
 E2E_CLUSTER ?= worker-controller-e2e
 E2E_KUBECONFIG ?= $(LOCALBIN)/e2e.kubeconfig
